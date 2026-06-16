@@ -1,0 +1,430 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UTM · FMS 地面管制台</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<!-- roslibjs (瀏覽器端 bundle, 已含相依)。若載入失敗可改 CDN:
+     https://cdnjs.cloudflare.com/ajax/libs/roslibjs/1.3.0/roslib.min.js -->
+<script src="https://unpkg.com/roslib@1/build/roslib.min.js"></script>
+<style>
+  :root{
+    --bg:#0B0E14; --panel:#10151F; --panel2:#161D2B; --border:#22304A;
+    --txt:#DCE3EF; --muted:#8593A8; --faint:#56627A;
+    --teal:#2DD4BF; --amber:#F6A91B; --blue:#5B8DEF; --danger:#F0524B; --ok:#46C46B;
+    --mono:'JetBrains Mono',ui-monospace,Menlo,monospace;
+    --sans:'Space Grotesk',system-ui,-apple-system,"Noto Sans TC",sans-serif;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);font-family:var(--sans);
+       height:100vh;display:flex;flex-direction:column;overflow:hidden}
+
+  /* ---- top bar ---- */
+  header{display:flex;align-items:center;gap:18px;padding:12px 18px;
+         border-bottom:1px solid var(--border);background:var(--panel)}
+  .brand{display:flex;flex-direction:column;line-height:1.15}
+  .brand b{font-weight:600;font-size:15px;letter-spacing:.02em}
+  .brand span{font-size:11px;color:var(--muted);letter-spacing:.18em;text-transform:uppercase}
+  .chips{display:flex;gap:10px;align-items:center;flex:1;flex-wrap:wrap}
+  .chip{display:flex;align-items:center;gap:7px;background:var(--panel2);
+        border:1px solid var(--border);border-radius:8px;padding:6px 11px;font-size:12px;color:var(--muted)}
+  .chip b{font-family:var(--mono);font-weight:500;color:var(--txt);font-size:12.5px}
+  .dot{width:8px;height:8px;border-radius:50%;background:var(--danger);flex:none}
+  .dot.on{background:var(--ok);box-shadow:0 0 8px var(--ok)}
+  .badge{font-family:var(--mono);font-weight:700;font-size:11px;letter-spacing:.05em;
+         padding:3px 8px;border-radius:6px}
+  .b-armed{background:rgba(246,169,27,.16);color:var(--amber)}
+  .b-disarmed{background:rgba(86,98,122,.18);color:var(--faint)}
+  .clock{font-family:var(--mono);font-weight:700;font-size:20px;letter-spacing:.04em;color:var(--amber)}
+  .clock small{display:block;font-size:9px;letter-spacing:.2em;color:var(--muted);font-weight:400;text-align:right}
+  button{font-family:var(--sans);font-weight:600;font-size:13px;border:0;border-radius:9px;
+         padding:9px 16px;cursor:pointer;color:#06120F;transition:transform .06s,filter .15s}
+  button:active{transform:translateY(1px)}
+  button:disabled{opacity:.4;cursor:not-allowed}
+  .btn-start{background:var(--teal)}
+  .btn-stop{background:var(--danger);color:#1A0605}
+  .btn-ghost{background:transparent;color:var(--muted);border:1px solid var(--border);font-weight:500}
+
+  /* ---- settings drawer ---- */
+  #settings{display:none;gap:10px;flex-wrap:wrap;align-items:end;padding:12px 18px;
+            border-bottom:1px solid var(--border);background:var(--panel2)}
+  #settings.show{display:flex}
+  .fld{display:flex;flex-direction:column;gap:4px}
+  .fld label{font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
+  .fld input{font-family:var(--mono);font-size:12.5px;background:var(--bg);color:var(--txt);
+             border:1px solid var(--border);border-radius:7px;padding:7px 9px}
+  .fld input.url{width:240px}
+  .fld input.bnd{width:64px}
+
+  /* ---- main ---- */
+  main{flex:1;display:grid;grid-template-columns:1.7fr 1fr;gap:14px;padding:14px;min-height:0}
+  .card{background:var(--panel);border:1px solid var(--border);border-radius:14px;
+        display:flex;flex-direction:column;min-height:0;overflow:hidden}
+  .card h2{margin:0;padding:12px 16px;font-size:11px;font-weight:600;letter-spacing:.18em;
+           text-transform:uppercase;color:var(--muted);border-bottom:1px solid var(--border);
+           display:flex;justify-content:space-between;align-items:center}
+  .right{display:flex;flex-direction:column;gap:14px;min-height:0}
+
+  #scopeWrap{position:relative;flex:1;min-height:0}
+  #scope{position:absolute;inset:0;width:100%;height:100%}
+  .legend{position:absolute;left:14px;bottom:12px;display:flex;flex-direction:column;gap:5px;
+          font-size:11px;color:var(--muted);background:rgba(11,14,20,.62);
+          border:1px solid var(--border);border-radius:9px;padding:8px 11px}
+  .legend i{display:inline-block;width:14px;height:0;border-top:2px solid;margin-right:7px;vertical-align:middle}
+  .legend .sq{width:9px;height:9px;border-radius:2px;border-top:0;margin-right:7px}
+
+  .telem{padding:6px 16px 14px}
+  .row{display:flex;justify-content:space-between;align-items:baseline;
+       padding:9px 0;border-bottom:1px solid rgba(34,48,74,.5)}
+  .row:last-child{border-bottom:0}
+  .row .k{font-size:12px;color:var(--muted);letter-spacing:.04em}
+  .row .v{font-family:var(--mono);font-size:14px;font-weight:500}
+  .v.big{font-size:16px}
+  .pose3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:10px 16px 4px}
+  .axis{background:var(--panel2);border:1px solid var(--border);border-radius:9px;padding:8px 10px;text-align:center}
+  .axis span{display:block;font-size:10px;color:var(--faint);letter-spacing:.1em}
+  .axis b{font-family:var(--mono);font-size:17px;font-weight:600}
+  .axis.ex b{color:var(--teal)} .axis.ny b{color:var(--blue)} .axis.up b{color:var(--amber)}
+
+  #qrcard{flex:1;min-height:160px}
+  #qrframe{flex:1;border:0;width:100%;background:#0f1115}
+
+  @media (max-width:900px){
+    main{grid-template-columns:1fr;overflow:auto}
+    #scopeWrap{height:52vh}
+  }
+  @media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="brand"><b>UTM · FMS</b><span>MD402 室內任務管制</span></div>
+  <div class="chips">
+    <div class="chip"><span class="dot" id="connDot"></span><span id="connTxt">未連線</span></div>
+    <div class="chip">模式 <b id="modeTxt">—</b></div>
+    <div class="chip">武裝 <span class="badge b-disarmed" id="armBadge">DISARMED</span></div>
+    <div class="chip">階段 <b id="phaseTxt">—</b></div>
+    <div class="chip">航點 <b id="wpTxt">— / —</b></div>
+  </div>
+  <div class="clock"><span id="clock">00:00</span><small>任務時間</small></div>
+  <button class="btn-start" id="startBtn" disabled>啟動任務</button>
+  <button class="btn-stop" id="stopBtn" disabled>緊急降落</button>
+  <button class="btn-ghost" id="gearBtn">設定</button>
+</header>
+
+<div id="settings">
+  <div class="fld"><label>rosbridge URL</label><input class="url" id="inRos" value="ws://amelia.local:9090"></div>
+  <div class="fld"><label>QR 後台 URL</label><input class="url" id="inQr" value="http://localhost:8000"></div>
+  <div class="fld"><label>東 min</label><input class="bnd" id="inXmin" value="-3"></div>
+  <div class="fld"><label>東 max</label><input class="bnd" id="inXmax" value="3"></div>
+  <div class="fld"><label>北 min</label><input class="bnd" id="inYmin" value="-3"></div>
+  <div class="fld"><label>北 max</label><input class="bnd" id="inYmax" value="3"></div>
+  <div class="fld"><label>任務 CSV (畫規劃航點)</label><input type="file" id="inCsv" accept=".csv"></div>
+  <button class="btn-ghost" id="applyBtn">套用並連線</button>
+</div>
+
+<main>
+  <div class="card">
+    <h2>場域追蹤 · MD402 <span id="trailInfo" style="font-family:var(--mono);color:var(--faint)">航跡 0</span></h2>
+    <div id="scopeWrap">
+      <canvas id="scope"></canvas>
+      <div class="legend">
+        <div><i style="border-color:var(--teal)"></i>實際航跡</div>
+        <div><span class="sq" style="background:var(--blue)"></span>規劃航點</div>
+        <div><span class="sq" style="background:var(--amber)"></span>拍照點</div>
+        <div><i style="border-color:var(--amber);border-style:dashed"></i>接受半徑</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="right">
+    <div class="card">
+      <h2>遙測 <span id="ageTxt" style="font-family:var(--mono);color:var(--faint)">—</span></h2>
+      <div class="pose3">
+        <div class="axis ex"><span>東 X (m)</span><b id="px">—</b></div>
+        <div class="axis ny"><span>北 Y (m)</span><b id="py">—</b></div>
+        <div class="axis up"><span>高 Z (m)</span><b id="pz">—</b></div>
+      </div>
+      <div class="telem">
+        <div class="row"><span class="k">航向 yaw</span><span class="v" id="vyaw">—</span></div>
+        <div class="row"><span class="k">飛行模式</span><span class="v big" id="vmode">—</span></div>
+        <div class="row"><span class="k">FCU 連線</span><span class="v" id="vconn">—</span></div>
+        <div class="row"><span class="k">緊急停止</span><span class="v" id="vestop">—</span></div>
+      </div>
+    </div>
+
+    <div class="card" id="qrcard">
+      <h2>標的解碼結果 <span style="font-family:var(--mono);color:var(--faint)">QR backend</span></h2>
+      <iframe id="qrframe"></iframe>
+    </div>
+  </div>
+</main>
+
+<script>
+// ===== 設定 (可在「設定」面板改) =====
+// ROS 2 + rosbridge 的訊息型別。若收不到訊息, 改成 'std_msgs/String' 試。
+const MSG_STRING = 'std_msgs/msg/String';
+let CFG = { ros:'ws://amelia.local:9090', qr:'http://localhost:8000',
+            xmin:-3, xmax:3, ymin:-3, ymax:3 };
+
+let ros = null, statusTopic = null, cmdTopic = null;
+let autoReconnect = true;
+let connected = false;
+let plan = [];                 // 規劃航點 {wp,command,x,y,z,yaw,radius}
+let trail = [];                // 實際航跡 [[x,y],...]
+let drone = null;              // {x,y,z,yaw_deg}
+let curWp = 0;
+let lastMsgT = 0;
+let armedSince = null, frozenElapsed = 0;
+
+// ===== roslibjs 連線 =====
+function connect(){
+  if(ros){ try{ ros.close(); }catch(e){} }
+  setConn(false, '連線中…');
+  ros = new ROSLIB.Ros({ url: CFG.ros });
+
+  ros.on('connection', () => { setConn(true, CFG.ros); });
+  ros.on('error',  () => { setConn(false, '連線錯誤'); });
+  ros.on('close',  () => {
+    setConn(false, '已斷線');
+    if(autoReconnect) setTimeout(connect, 1500);
+  });
+
+  // 訂閱機上 mission_node 的遙測
+  statusTopic = new ROSLIB.Topic({ ros, name:'/mission/status', messageType: MSG_STRING });
+  statusTopic.subscribe(onStatus);
+  // 也可改/同時訂 /mavros/local_position/pose (geometry_msgs/msg/PoseStamped) 取得原始位姿。
+
+  // 控制指令發佈
+  cmdTopic = new ROSLIB.Topic({ ros, name:'/mission/command', messageType: MSG_STRING });
+}
+
+function sendCmd(v){
+  if(!cmdTopic) return;
+  cmdTopic.publish(new ROSLIB.Message({ data: v }));
+}
+
+function setConn(ok, txt){
+  connected = ok;
+  document.getElementById('connDot').classList.toggle('on', ok);
+  document.getElementById('connTxt').textContent = ok ? '已連線' : (txt||'未連線');
+  document.getElementById('startBtn').disabled = !ok;
+  document.getElementById('stopBtn').disabled  = !ok;
+}
+
+// ===== 遙測處理 =====
+function onStatus(msg){
+  let s; try{ s = JSON.parse(msg.data); }catch(e){ return; }
+  lastMsgT = performance.now();
+  curWp = s.wp || 0;
+
+  document.getElementById('modeTxt').textContent  = s.mode || '—';
+  document.getElementById('phaseTxt').textContent = s.phase || '—';
+  document.getElementById('wpTxt').textContent    = (s.wp||0) + ' / ' + (s.total||0);
+  document.getElementById('vmode').textContent    = s.mode || '—';
+  document.getElementById('vconn').textContent    = s.connected ? '已連線' : '未連線';
+  document.getElementById('vestop').textContent   = s.estop ? '已觸發' : '正常';
+  document.getElementById('vestop').style.color   = s.estop ? 'var(--danger)' : 'var(--ok)';
+
+  const ab = document.getElementById('armBadge');
+  ab.textContent = s.armed ? 'ARMED' : 'DISARMED';
+  ab.className = 'badge ' + (s.armed ? 'b-armed' : 'b-disarmed');
+
+  // 任務計時: 武裝中累計, 解除時凍結
+  if(s.armed){ if(armedSince===null) armedSince = performance.now(); }
+  else { if(armedSince!==null){ frozenElapsed += performance.now()-armedSince; armedSince=null; } }
+
+  if(s.pose){
+    drone = s.pose;
+    document.getElementById('px').textContent  = s.pose.x.toFixed(2);
+    document.getElementById('py').textContent  = s.pose.y.toFixed(2);
+    document.getElementById('pz').textContent  = s.pose.z.toFixed(2);
+    document.getElementById('vyaw').textContent = (s.pose.yaw_deg||0).toFixed(0) + '°';
+    const last = trail[trail.length-1];
+    if(!last || Math.hypot(last[0]-s.pose.x, last[1]-s.pose.y) > 0.02){
+      trail.push([s.pose.x, s.pose.y]);
+      if(trail.length > 3000) trail.shift();
+    }
+    document.getElementById('trailInfo').textContent = '航跡 ' + trail.length;
+  }
+}
+
+// ===== 計時與資料新鮮度 (每 250ms) =====
+setInterval(() => {
+  let ms = frozenElapsed + (armedSince!==null ? performance.now()-armedSince : 0);
+  const t = Math.floor(ms/1000);
+  document.getElementById('clock').textContent =
+    String(Math.floor(t/60)).padStart(2,'0') + ':' + String(t%60).padStart(2,'0');
+  const age = lastMsgT ? (performance.now()-lastMsgT)/1000 : null;
+  document.getElementById('ageTxt').textContent = age===null ? '—'
+        : (age<2 ? '即時' : age.toFixed(0)+'s 前');
+}, 250);
+
+// ===== CSV 規劃航點解析 (欄位同 mission_node) =====
+function parseCsv(text){
+  const lines = text.split(/\r?\n/).filter(l => l.trim());
+  if(!lines.length) return [];
+  const head = lines[0].split(',').map(h => h.trim().toUpperCase());
+  const idx = name => head.indexOf(name);
+  const out = [];
+  for(let i=1;i<lines.length;i++){
+    const c = lines[i].split(',');
+    const num = (name,d=0) => { const v=parseFloat((c[idx(name)]||'').trim()); return isNaN(v)?d:v; };
+    out.push({
+      wp: num('WP'), command:(c[idx('COMMAND')]||'').trim().toUpperCase(),
+      yaw:num('PARAM1'), x:num('PARAM2'), y:num('PARAM3'), z:num('PARAM4'), radius:num('PARAM5',0.5)
+    });
+  }
+  return out;
+}
+
+// ===== 場域圖繪製 =====
+const cv = document.getElementById('scope'), ctx = cv.getContext('2d');
+let dpr = 1, W = 0, H = 0;
+function resize(){
+  dpr = window.devicePixelRatio || 1;
+  const r = cv.getBoundingClientRect();
+  W = r.width; H = r.height;
+  cv.width = W*dpr; cv.height = H*dpr;
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+}
+window.addEventListener('resize', resize);
+
+function mapper(){
+  const pad = 34;
+  const px0 = pad, py0 = pad, plotW = W-2*pad, plotH = H-2*pad;
+  const s = Math.min(plotW/(CFG.xmax-CFG.xmin), plotH/(CFG.ymax-CFG.ymin));
+  const usedW = s*(CFG.xmax-CFG.xmin), usedH = s*(CFG.ymax-CFG.ymin);
+  const offX = px0 + (plotW-usedW)/2, offY = py0 + (plotH-usedH)/2;
+  return {
+    s,
+    toPx:(x,y)=>[ offX+(x-CFG.xmin)*s, offY+(CFG.ymax-y)*s ],
+    bounds:{offX,offY,usedW,usedH}
+  };
+}
+
+function draw(){
+  requestAnimationFrame(draw);
+  if(!W) return;
+  const m = mapper();
+  ctx.clearRect(0,0,W,H);
+
+  // 邊框 + 角標
+  const {offX,offY,usedW,usedH} = m.bounds;
+  ctx.strokeStyle = '#1b2740'; ctx.lineWidth = 1;
+  ctx.strokeRect(offX,offY,usedW,usedH);
+  // 公尺格線
+  ctx.strokeStyle = 'rgba(34,48,74,.55)'; ctx.fillStyle = 'var(--faint)';
+  ctx.font = '10px '+getComputedStyle(document.body).getPropertyValue('--mono');
+  ctx.fillStyle = '#56627A';
+  for(let gx=Math.ceil(CFG.xmin); gx<=CFG.xmax; gx++){
+    const [x,] = m.toPx(gx, CFG.ymin); const [,y2]= m.toPx(gx, CFG.ymax);
+    ctx.beginPath(); ctx.moveTo(x,offY); ctx.lineTo(x,offY+usedH); ctx.stroke();
+    if(gx%1===0) ctx.fillText(gx, x-3, offY+usedH+14);
+  }
+  for(let gy=Math.ceil(CFG.ymin); gy<=CFG.ymax; gy++){
+    const [,y] = m.toPx(CFG.xmin, gy);
+    ctx.beginPath(); ctx.moveTo(offX,y); ctx.lineTo(offX+usedW,y); ctx.stroke();
+    ctx.fillText(gy, offX-22, y+3);
+  }
+
+  // 起飛點十字準星 (ENU 原點)
+  const [ox,oy] = m.toPx(0,0);
+  ctx.strokeStyle = '#F6A91B'; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.moveTo(ox-9,oy); ctx.lineTo(ox+9,oy);
+  ctx.moveTo(ox,oy-9); ctx.lineTo(ox,oy+9); ctx.stroke();
+  ctx.beginPath(); ctx.arc(ox,oy,4,0,7); ctx.stroke();
+  ctx.fillStyle='#F6A91B'; ctx.fillText('起飛點', ox+11, oy-7);
+
+  // 規劃路徑 + 航點
+  const navs = plan.filter(p => p.command==='NAV_WAYPOINT' || p.command==='DO_CAPTURE_URL');
+  if(navs.length){
+    ctx.strokeStyle='rgba(91,141,239,.45)'; ctx.setLineDash([5,5]); ctx.lineWidth=1.5;
+    ctx.beginPath();
+    navs.forEach((p,i)=>{ const [x,y]=m.toPx(p.x,p.y); i?ctx.lineTo(x,y):ctx.moveTo(x,y); });
+    ctx.stroke(); ctx.setLineDash([]);
+  }
+  const t = performance.now()/600;
+  plan.forEach(p=>{
+    if(p.command!=='NAV_WAYPOINT' && p.command!=='DO_CAPTURE_URL') return;
+    const [x,y]=m.toPx(p.x,p.y);
+    const cap = p.command==='DO_CAPTURE_URL';
+    const col = cap ? '#F6A91B' : '#5B8DEF';
+    // 接受半徑
+    ctx.strokeStyle='rgba(246,169,27,.5)'; ctx.setLineDash([4,4]); ctx.lineWidth=1;
+    ctx.beginPath(); ctx.arc(x,y, Math.max(p.radius*m.s,4),0,7); ctx.stroke(); ctx.setLineDash([]);
+    // 目前航點脈衝
+    if(p.wp===curWp){
+      const pr = 13 + 4*Math.sin(t);
+      ctx.strokeStyle=col; ctx.lineWidth=2;
+      ctx.beginPath(); ctx.arc(x,y,pr,0,7); ctx.stroke();
+    }
+    // 節點
+    ctx.fillStyle=col;
+    if(cap){ ctx.fillRect(x-5,y-5,10,10); } else { ctx.beginPath(); ctx.arc(x,y,5,0,7); ctx.fill(); }
+    ctx.fillStyle='#DCE3EF'; ctx.font='11px '+'JetBrains Mono';
+    ctx.fillText(p.wp, x+8, y-7);
+  });
+
+  // 實際航跡 (發光)
+  if(trail.length>1){
+    ctx.shadowColor='#2DD4BF'; ctx.shadowBlur=8;
+    ctx.strokeStyle='#2DD4BF'; ctx.lineWidth=2; ctx.beginPath();
+    trail.forEach((pt,i)=>{ const [x,y]=m.toPx(pt[0],pt[1]); i?ctx.lineTo(x,y):ctx.moveTo(x,y); });
+    ctx.stroke(); ctx.shadowBlur=0;
+  }
+
+  // 無人機 (朝 yaw 的三角)
+  if(drone){
+    const [x,y]=m.toPx(drone.x, drone.y);
+    const a = (drone.yaw_deg||0)*Math.PI/180;       // ENU yaw: 0=東, CCW
+    const dx=Math.cos(a), dy=-Math.sin(a);          // 螢幕: 北朝上 → y 取負
+    const px2=-dy, py2=dx, L=11, Wd=6;
+    ctx.fillStyle='#2DD4BF'; ctx.shadowColor='#2DD4BF'; ctx.shadowBlur=10;
+    ctx.beginPath();
+    ctx.moveTo(x+dx*L, y+dy*L);
+    ctx.lineTo(x-dx*7+px2*Wd, y-dy*7+py2*Wd);
+    ctx.lineTo(x-dx*7-px2*Wd, y-dy*7-py2*Wd);
+    ctx.closePath(); ctx.fill(); ctx.shadowBlur=0;
+    ctx.fillStyle='#9fb0c9'; ctx.font='10px JetBrains Mono';
+    ctx.fillText(drone.x.toFixed(2)+', '+drone.y.toFixed(2), x+10, y+14);
+  }
+}
+
+// ===== UI 綁定 =====
+document.getElementById('gearBtn').onclick = () =>
+  document.getElementById('settings').classList.toggle('show');
+
+document.getElementById('startBtn').onclick = () => sendCmd('start');
+document.getElementById('stopBtn').onclick  = () => sendCmd('estop');   // 立即, 不二次確認 (安全停止)
+
+document.getElementById('inCsv').onchange = e => {
+  const f = e.target.files[0]; if(!f) return;
+  const r = new FileReader();
+  r.onload = () => { plan = parseCsv(r.result); };
+  r.readAsText(f);
+};
+
+document.getElementById('applyBtn').onclick = () => {
+  CFG.ros  = document.getElementById('inRos').value.trim();
+  CFG.qr   = document.getElementById('inQr').value.trim().replace(/\/$/,'');
+  CFG.xmin = parseFloat(document.getElementById('inXmin').value);
+  CFG.xmax = parseFloat(document.getElementById('inXmax').value);
+  CFG.ymin = parseFloat(document.getElementById('inYmin').value);
+  CFG.ymax = parseFloat(document.getElementById('inYmax').value);
+  document.getElementById('qrframe').src = CFG.qr + '/';
+  connect();
+};
+
+// 啟動
+resize();
+document.getElementById('qrframe').src = CFG.qr + '/';
+connect();
+draw();
+</script>
+</body>
+</html>
